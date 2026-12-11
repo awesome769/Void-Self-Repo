@@ -3,6 +3,8 @@ name: Build Void Packages
 
 on:
   workflow_dispatch:
+  schedule:
+    - cron: "17 6 * * *"
   push:
     branches:
       - main
@@ -10,9 +12,16 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: void-xbps-repository
+  cancel-in-progress: false
+
 jobs:
   build:
     runs-on: ubuntu-latest
+
+    outputs:
+      updated: ${{ steps.check.outputs.update }}
 
     container:
       image: ghcr.io/void-linux/void-glibc:latest
@@ -21,26 +30,81 @@ jobs:
       - name: Install tools
         run: |
           xbps-install -Syu
-          xbps-install -y git curl ca-certificates unzip xz tar
+          xbps-install -y git curl ca-certificates unzip xz tar jq
 
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Check OpenTubeX release
+        id: check
+        run: |
+          set -eu
+
+          API="https://api.github.com/repos/OpenTubeX/OpenTubeX/releases/latest"
+
+          RELEASE_JSON="$(curl -fsSL \
+            -H "Accept: application/vnd.github+json" \
+            "$API")"
+
+          TAG="$(jq -er '.tag_name' <<< "$RELEASE_JSON")"
+
+          if [[ "$TAG" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)(-beta)?$ ]]; then
+            PKG_VERSION="${BASH_REMATCH[1]}"
+          else
+            echo "Unsupported release tag: $TAG"
+            exit 1
+          fi
+
+          ASSET_NAME="opentubex-${TAG#v}-linux-x64-portable.zip"
+
+          ASSET="$(jq -cer --arg name "$ASSET_NAME" \
+            '.assets[] | select(.name == $name)' <<< "$RELEASE_JSON")"
+
+          ASSET_URL="$(jq -er '.browser_download_url' <<< "$ASSET")"
+          DIGEST="$(jq -er '.digest // empty' <<< "$ASSET")"
+
+          if [[ "$DIGEST" != sha256:* ]]; then
+            echo "Missing SHA256 digest for $ASSET_NAME"
+            exit 1
+          fi
+
+          EXPECTED_SHA256="${DIGEST#sha256:}"
+
+          CURRENT_VERSION="$(curl -fsSL \
+            https://awesome769.github.io/Void-Self-Repo/opentubex-version \
+            || true)"
+
+          CURRENT_VERSION="$(printf '%s' "$CURRENT_VERSION" | tr -d '[:space:]')"
+
+          echo "Upstream release: $TAG"
+          echo "Package version: $PKG_VERSION"
+          echo "Published version: ${CURRENT_VERSION:-unknown}"
+
+          if [ "$CURRENT_VERSION" = "$PKG_VERSION" ]; then
+            echo "OpenTubeX is already up to date."
+            echo "update=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          echo "A new version needs to be packaged."
+
+          echo "update=true" >> "$GITHUB_OUTPUT"
+          echo "PKG_VERSION=$PKG_VERSION" >> "$GITHUB_ENV"
+          echo "ASSET_NAME=$ASSET_NAME" >> "$GITHUB_ENV"
+          echo "ASSET_URL=$ASSET_URL" >> "$GITHUB_ENV"
+          echo "EXPECTED_SHA256=$EXPECTED_SHA256" >> "$GITHUB_ENV"
+
       - name: Download OpenTubeX
+        if: steps.check.outputs.update == 'true'
         run: |
           set -eux
 
-          VERSION="0.38.6-beta"
-          FILE="opentubex-${VERSION}-linux-x64-portable.zip"
+          curl -fL "$ASSET_URL" -o "$ASSET_NAME"
 
-          curl -fL \
-            "https://github.com/OpenTubeX/OpenTubeX/releases/download/v${VERSION}/${FILE}" \
-            -o "$FILE"
-
-          echo "9e56f129d615a486ad5f1ea4c8ee9838c5ecfe0dde86923d5786f15b9667ea55  $FILE" \
-            | sha256sum -c -
+          echo "$EXPECTED_SHA256  $ASSET_NAME" | sha256sum -c -
 
       - name: Assemble package
+        if: steps.check.outputs.update == 'true'
         run: |
           set -eux
 
@@ -49,8 +113,7 @@ jobs:
           mkdir -p stage/usr/share/applications
           mkdir -p stage/usr/share/licenses/opentubex
 
-          unzip -q opentubex-0.38.6-beta-linux-x64-portable.zip \
-            -d stage/usr/lib/opentubex
+          unzip -q "$ASSET_NAME" -d stage/usr/lib/opentubex
 
           install -m755 /dev/stdin stage/usr/bin/opentubex <<'EOF'
           #!/bin/sh
@@ -67,6 +130,7 @@ jobs:
             stage/usr/share/licenses/opentubex/
 
       - name: Create XBPS package
+        if: steps.check.outputs.update == 'true'
         run: |
           set -eux
 
@@ -77,7 +141,7 @@ jobs:
 
           xbps-create \
             -A x86_64 \
-            -n opentubex-0.38.6_1 \
+            -n "opentubex-${PKG_VERSION}_1" \
             -s "Customizable, privacy-focused YouTube client" \
             -m "John Doe <johndoe@example.invalid>" \
             -l "AGPL-3.0-or-later" \
@@ -86,15 +150,21 @@ jobs:
             --shlib-requires "$SHLIB_REQUIRES" \
             ../stage
 
+          printf '%s\n' "$PKG_VERSION" > opentubex-version
+
           xbps-rindex -a ./*.xbps
 
+          ls -lh
+
       - name: Sign XBPS repository
+        if: steps.check.outputs.update == 'true'
         env:
           XBPS_PRIVATE_KEY: ${{ secrets.XBPS_PRIVATE_KEY }}
         run: |
           set -eux
 
           KEY="$RUNNER_TEMP/xbps-private.pem"
+          trap 'rm -f "$KEY"' EXIT
 
           printf '%s\n' "$XBPS_PRIVATE_KEY" > "$KEY"
           chmod 600 "$KEY"
@@ -110,9 +180,8 @@ jobs:
             --sign-pkg \
             "$GITHUB_WORKSPACE/repo"/*.xbps
 
-          rm -f "$KEY"
-
       - name: Upload XBPS repository artifact
+        if: steps.check.outputs.update == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: opentubex-void-repository
@@ -121,12 +190,15 @@ jobs:
           retention-days: 30
 
       - name: Upload GitHub Pages artifact
+        if: steps.check.outputs.update == 'true'
         uses: actions/upload-pages-artifact@v3
         with:
           path: repo/
 
   deploy:
     needs: build
+    if: needs.build.outputs.updated == 'true'
+
     runs-on: ubuntu-latest
 
     permissions:
