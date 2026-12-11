@@ -1,1 +1,22 @@
 
+name: Build Void Packages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    container:
+      image: ghcr.io/void-linux/void-glibc:latest
+
+    steps:
+      - name: Check Void environment
+        run: |
+          cat /etc/os-release
+          xbps-uhelper arch
+          ldd --version
+
