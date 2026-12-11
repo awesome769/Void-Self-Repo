@@ -21,7 +21,7 @@ jobs:
       - name: Install tools
         run: |
           xbps-install -Syu
-          xbps-install -y curl ca-certificates unzip xz
+          xbps-install -y git curl ca-certificates unzip xz tar
 
       - name: Checkout repository
         uses: actions/checkout@v4
