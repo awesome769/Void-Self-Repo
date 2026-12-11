@@ -59,9 +59,12 @@ jobs:
 
           install -m644 packages/opentubex/files/opentubex.desktop \
             stage/usr/share/applications/opentubex.desktop
+            
+          cp -a stage/usr/lib/opentubex/LICENSE.electron.txt \
+            stage/usr/share/licenses/opentubex/
 
-          install -m644 packages/opentubex/files/LICENSE \
-            stage/usr/share/licenses/opentubex/LICENSE
+          cp -a stage/usr/lib/opentubex/LICENSES.chromium.html \
+            stage/usr/share/licenses/opentubex/
 
           install -m644 stage/usr/lib/opentubex/LICENSE.electron.txt \
             stage/usr/share/licenses/opentubex/
