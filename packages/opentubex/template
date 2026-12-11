@@ -4,14 +4,12 @@
 pkgname=opentubex
 version=0.38.6
 revision=1
-build_style=fetch
 archs="x86_64"
 
 short_desc="Customizable, privacy-focused YouTube client"
-maintainer="REPLACE THIS <your-real-email@example.com>"
+maintainer="John Doe <johndoe@example.invalid>"
 license="AGPL-3.0-or-later"
 homepage="https://opentubex.org"
-maintainer="John Doe <johndoe@example.invalid>"
 
 distfiles="https://github.com/OpenTubeX/OpenTubeX/releases/download/v${version}-beta/opentubex-${version}-beta-linux-x64-portable.zip"
 checksum=9e56f129d615a486ad5f1ea4c8ee9838c5ecfe0dde86923d5786f15b9667ea55
@@ -30,7 +28,7 @@ EOF
     vinstall "$FILESDIR/opentubex.desktop" 644 \
         usr/share/applications
 
-    vlicense "$FILESDIR/LICENSE"
     vlicense LICENSE.electron.txt
     vlicense LICENSES.chromium.html
+    vlicense "$FILESDIR/LICENSE"
 }
