@@ -28,7 +28,9 @@ jobs:
 
     steps:
       - name: Install tools
+        shell: bash
         run: |
+          set -e
           xbps-install -Syu
           xbps-install -y git curl ca-certificates unzip xz tar jq
 
@@ -37,19 +39,39 @@ jobs:
 
       - name: Check OpenTubeX release
         id: check
+        shell: bash
         run: |
-          set -eu
+          set -euo pipefail
 
-          API="https://api.github.com/repos/OpenTubeX/OpenTubeX/releases/latest"
+          API="https://api.github.com/repos/OpenTubeX/OpenTubeX/releases?per_page=100"
 
           RELEASE_JSON="$(curl -fsSL \
             -H "Accept: application/vnd.github+json" \
             "$API")"
 
-          TAG="$(jq -er '.tag_name' <<< "$RELEASE_JSON")"
+          RELEASE="$(jq -cer '
+            [
+              .[]
+              | select(.tag_name | test("^v[0-9]+\\.[0-9]+\\.[0-9]+(-beta)?$"))
+              | . as $release
+              | select(any(
+                  .assets[];
+                  .name == ("opentubex-" + ($release.tag_name | ltrimstr("v")) + "-linux-x64-portable.zip")
+                ))
+            ]
+            | .[0] // error("No supported OpenTubeX release found")
+          ' <<< "$RELEASE_JSON")"
+
+          TAG="$(jq -er '.tag_name' <<< "$RELEASE")"
 
           if [[ "$TAG" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)(-beta)?$ ]]; then
             PKG_VERSION="${BASH_REMATCH[1]}"
+
+            if [[ "$TAG" == *"-beta" ]]; then
+              PKG_REVISION=1
+            else
+              PKG_REVISION=2
+            fi
           else
             echo "Unsupported release tag: $TAG"
             exit 1
@@ -58,55 +80,57 @@ jobs:
           ASSET_NAME="opentubex-${TAG#v}-linux-x64-portable.zip"
 
           ASSET="$(jq -cer --arg name "$ASSET_NAME" \
-            '.assets[] | select(.name == $name)' <<< "$RELEASE_JSON")"
+            '.assets[] | select(.name == $name)' <<< "$RELEASE")"
 
           ASSET_URL="$(jq -er '.browser_download_url' <<< "$ASSET")"
           DIGEST="$(jq -er '.digest // empty' <<< "$ASSET")"
 
-          if [[ "$DIGEST" != sha256:* ]]; then
-            echo "Missing SHA256 digest for $ASSET_NAME"
+          if [[ ! "$DIGEST" =~ ^sha256:[a-fA-F0-9]{64}$ ]]; then
+            echo "Missing or invalid SHA256 digest for $ASSET_NAME"
             exit 1
           fi
 
           EXPECTED_SHA256="${DIGEST#sha256:}"
 
-          CURRENT_VERSION="$(curl -fsSL \
+          CURRENT_TAG="$(curl -fsSL \
             https://awesome769.github.io/Void-Self-Repo/opentubex-version \
             || true)"
 
-          CURRENT_VERSION="$(printf '%s' "$CURRENT_VERSION" | tr -d '[:space:]')"
+          CURRENT_TAG="$(printf '%s' "$CURRENT_TAG" | tr -d '[:space:]')"
 
-          echo "Upstream release: $TAG"
-          echo "Package version: $PKG_VERSION"
-          echo "Published version: ${CURRENT_VERSION:-unknown}"
+          echo "Latest release: $TAG"
+          echo "Currently published: ${CURRENT_TAG:-unknown}"
 
-          if [ "$CURRENT_VERSION" = "$PKG_VERSION" ]; then
-            echo "OpenTubeX is already up to date."
+          if [[ "$CURRENT_TAG" == "$TAG" ]]; then
+            echo "Already up to date."
             echo "update=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
-          echo "A new version needs to be packaged."
+          echo "A new release will be packaged."
 
           echo "update=true" >> "$GITHUB_OUTPUT"
           echo "PKG_VERSION=$PKG_VERSION" >> "$GITHUB_ENV"
+          echo "PKG_REVISION=$PKG_REVISION" >> "$GITHUB_ENV"
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
           echo "ASSET_NAME=$ASSET_NAME" >> "$GITHUB_ENV"
           echo "ASSET_URL=$ASSET_URL" >> "$GITHUB_ENV"
           echo "EXPECTED_SHA256=$EXPECTED_SHA256" >> "$GITHUB_ENV"
 
       - name: Download OpenTubeX
         if: steps.check.outputs.update == 'true'
+        shell: bash
         run: |
-          set -eux
+          set -euo pipefail
 
           curl -fL "$ASSET_URL" -o "$ASSET_NAME"
-
           echo "$EXPECTED_SHA256  $ASSET_NAME" | sha256sum -c -
 
       - name: Assemble package
         if: steps.check.outputs.update == 'true'
+        shell: bash
         run: |
-          set -eux
+          set -euo pipefail
 
           mkdir -p stage/usr/lib/opentubex
           mkdir -p stage/usr/bin
@@ -131,8 +155,9 @@ jobs:
 
       - name: Create XBPS package
         if: steps.check.outputs.update == 'true'
+        shell: bash
         run: |
-          set -eux
+          set -euo pipefail
 
           mkdir -p repo
           cd repo
@@ -141,7 +166,7 @@ jobs:
 
           xbps-create \
             -A x86_64 \
-            -n "opentubex-${PKG_VERSION}_1" \
+            -n "opentubex-${PKG_VERSION}_${PKG_REVISION}" \
             -s "Customizable, privacy-focused YouTube client" \
             -m "John Doe <johndoe@example.invalid>" \
             -l "AGPL-3.0-or-later" \
@@ -150,18 +175,17 @@ jobs:
             --shlib-requires "$SHLIB_REQUIRES" \
             ../stage
 
-          printf '%s\n' "$PKG_VERSION" > opentubex-version
+          printf '%s\n' "$TAG" > opentubex-version
 
           xbps-rindex -a ./*.xbps
-
-          ls -lh
 
       - name: Sign XBPS repository
         if: steps.check.outputs.update == 'true'
         env:
           XBPS_PRIVATE_KEY: ${{ secrets.XBPS_PRIVATE_KEY }}
+        shell: bash
         run: |
-          set -eux
+          set -euo pipefail
 
           KEY="$RUNNER_TEMP/xbps-private.pem"
           trap 'rm -f "$KEY"' EXIT
