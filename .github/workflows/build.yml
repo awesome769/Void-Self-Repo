@@ -2,9 +2,10 @@
 name: Build Void Packages
 
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
+  push:
+    branches:
+      - main
 
 jobs:
   build:
@@ -18,5 +19,9 @@ jobs:
         run: |
           cat /etc/os-release
           xbps-uhelper arch
-          ldd --version
+          xbps-query -p pkgver glibc
 
+      - name: Install build dependencies
+        run: |
+          xbps-install -Syu
+          xbps-install -y git base-devel curl wget xz
