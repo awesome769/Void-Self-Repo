@@ -3,7 +3,6 @@ name: Build Void Packages
 
 on:
   workflow_dispatch:
-
   push:
     branches:
       - main
@@ -19,9 +18,8 @@ jobs:
       image: ghcr.io/void-linux/void-glibc:latest
 
     steps:
-      - name: Update Void container
+      - name: Install tools
         run: |
-          set -eux
           xbps-install -Syu
           xbps-install -y git curl ca-certificates file xz unzip jq
 
@@ -31,22 +29,28 @@ jobs:
       - name: Verify Void environment
         run: |
           set -eux
-
           cat /etc/os-release
-
-          echo "Architecture:"
           xbps-uhelper arch
-
-          echo "glibc version:"
           xbps-query -p pkgver glibc
-
-          echo "XBPS tools:"
-          command -v xbps-install
-          command -v xbps-query
-          command -v xbps-rindex
-
-          echo "Repository contents:"
-          ls -la
+          xbps-rindex --help
           ls -la packages/opentubex
 
-          echo "Environment validation successful!"
+      - name: Download OpenTubeX
+        run: |
+          set -eux
+
+          VERSION="0.38.6-beta"
+          FILE="opentubex-${VERSION}-linux-x64-portable.zip"
+
+          curl -fL \
+            "https://github.com/OpenTubeX/OpenTubeX/releases/download/v${VERSION}/${FILE}" \
+            -o "$FILE"
+
+          echo "Checking SHA256..."
+          echo "9e56f129d615a486ad5f1ea4c8ee9838c5ecfe0dde86923d5786f15b9667ea55  $FILE" \
+            | sha256sum -c -
+
+          echo "Archive contents:"
+          unzip -l "$FILE"
+
+          echo "Binary inspection completed!"
