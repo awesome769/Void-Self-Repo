@@ -21,19 +21,10 @@ jobs:
       - name: Install tools
         run: |
           xbps-install -Syu
-          xbps-install -y git curl ca-certificates file xz unzip jq
+          xbps-install -y curl ca-certificates unzip xz
 
       - name: Checkout repository
         uses: actions/checkout@v4
-
-      - name: Verify Void environment
-        run: |
-          set -eux
-          cat /etc/os-release
-          xbps-uhelper arch
-          xbps-query -p pkgver glibc
-          xbps-rindex --help
-          ls -la packages/opentubex
 
       - name: Download OpenTubeX
         run: |
@@ -46,11 +37,66 @@ jobs:
             "https://github.com/OpenTubeX/OpenTubeX/releases/download/v${VERSION}/${FILE}" \
             -o "$FILE"
 
-          echo "Checking SHA256..."
           echo "9e56f129d615a486ad5f1ea4c8ee9838c5ecfe0dde86923d5786f15b9667ea55  $FILE" \
             | sha256sum -c -
 
-          echo "Archive contents:"
-          unzip -l "$FILE"
+      - name: Assemble package
+        run: |
+          set -eux
 
-          echo "Binary inspection completed!"
+          mkdir -p stage/usr/lib/opentubex
+          mkdir -p stage/usr/bin
+          mkdir -p stage/usr/share/applications
+          mkdir -p stage/usr/share/licenses/opentubex
+
+          unzip -q opentubex-0.38.6-beta-linux-x64-portable.zip \
+            -d stage/usr/lib/opentubex
+
+          install -m755 /dev/stdin stage/usr/bin/opentubex <<'EOF'
+          #!/bin/sh
+          exec /usr/lib/opentubex/opentubex "$@"
+          EOF
+
+          install -m644 packages/opentubex/files/opentubex.desktop \
+            stage/usr/share/applications/opentubex.desktop
+
+          install -m644 packages/opentubex/files/LICENSE \
+            stage/usr/share/licenses/opentubex/LICENSE
+
+          install -m644 stage/usr/lib/opentubex/LICENSE.electron.txt \
+            stage/usr/share/licenses/opentubex/
+
+          install -m644 stage/usr/lib/opentubex/LICENSES.chromium.html \
+            stage/usr/share/licenses/opentubex/
+
+      - name: Create XBPS package
+        run: |
+          set -eux
+
+          mkdir -p repo
+          cd repo
+
+          SHLIB_REQUIRES="libdl.so.2 libpthread.so.0 libglib-2.0.so.0 libgobject-2.0.so.0 libgio-2.0.so.0 libnspr4.so libnss3.so libnssutil3.so libsmime3.so libatk-1.0.so.0 libatk-bridge-2.0.so.0 libcups.so.2 libdbus-1.so.3 libcairo.so.2 libgtk-3.so.0 libpango-1.0.so.0 libX11.so.6 libXcomposite.so.1 libXdamage.so.1 libXext.so.6 libXfixes.so.3 libXrandr.so.2 libgbm.so.1 libexpat.so.1 libxcb.so.1 libxkbcommon.so.0 libudev.so.1 libasound.so.2 libatspi.so.0 libm.so.6 libgcc_s.so.1 libc.so.6 ld-linux-x86-64.so.2"
+
+          xbps-create \
+            -A x86_64 \
+            -n opentubex-0.38.6_1 \
+            -s "Customizable, privacy-focused YouTube client" \
+            -m "John Doe <johndoe@example.invalid>" \
+            -l "AGPL-3.0-or-later" \
+            -H "https://opentubex.org" \
+            -t "network audio-video" \
+            --shlib-requires "$SHLIB_REQUIRES" \
+            ../stage
+
+          xbps-rindex -a ./*.xbps
+
+          ls -lh
+
+      - name: Upload XBPS repository artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: opentubex-void-repository
+          path: repo/
+          if-no-files-found: error
+          retention-days: 30
