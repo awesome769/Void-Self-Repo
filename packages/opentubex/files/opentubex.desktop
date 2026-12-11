@@ -1,0 +1,8 @@
+[Desktop Entry]
+Name=OpenTubeX
+GenericName=Video Player
+Comment=Customizable, privacy-focused YouTube client
+Exec=opentubex %U
+Terminal=false
+Type=Application
+Categories=Network;AudioVideo;Player;
