@@ -3,9 +3,13 @@ name: Build Void Packages
 
 on:
   workflow_dispatch:
+
   push:
     branches:
       - main
+
+permissions:
+  contents: read
 
 jobs:
   build:
@@ -15,13 +19,34 @@ jobs:
       image: ghcr.io/void-linux/void-glibc:latest
 
     steps:
-      - name: Check Void environment
+      - name: Update Void container
         run: |
+          set -eux
+          xbps-install -Syu
+          xbps-install -y git curl ca-certificates file xz unzip jq
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify Void environment
+        run: |
+          set -eux
+
           cat /etc/os-release
+
+          echo "Architecture:"
           xbps-uhelper arch
+
+          echo "glibc version:"
           xbps-query -p pkgver glibc
 
-      - name: Install build dependencies
-        run: |
-          xbps-install -Syu
-          xbps-install -y git base-devel curl wget xz
+          echo "XBPS tools:"
+          command -v xbps-install
+          command -v xbps-query
+          command -v xbps-rindex
+
+          echo "Repository contents:"
+          ls -la
+          ls -la packages/opentubex
+
+          echo "Environment validation successful!"
