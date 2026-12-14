@@ -46,11 +46,15 @@ jobs:
       - name: Check package releases
         id: check
         shell: sh
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -eu
 
           # OpenTubeX
           OPEN_JSON="$(curl -fsSL \
+            -H "Authorization: Bearer $GITHUB_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
             https://api.github.com/repos/OpenTubeX/OpenTubeX/releases?per_page=100)"
 
           OPEN_TAG="$(printf '%s' "$OPEN_JSON" | jq -r '
@@ -99,6 +103,8 @@ jobs:
 
           # Vesktop
           VES_JSON="$(curl -fsSL \
+            -H "Authorization: Bearer $GITHUB_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
             https://api.github.com/repos/Vencord/Vesktop/releases/latest)"
 
           VES_TAG="$(printf '%s' "$VES_JSON" | jq -er '.tag_name')"
@@ -127,6 +133,8 @@ jobs:
 
           # Heroic
           HEROIC_JSON="$(curl -fsSL \
+            -H "Authorization: Bearer $GITHUB_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
             https://api.github.com/repos/Heroic-Games-Launcher/HeroicGamesLauncher/releases/latest)"
 
           HEROIC_TAG="$(printf '%s' "$HEROIC_JSON" | jq -er '.tag_name')"
