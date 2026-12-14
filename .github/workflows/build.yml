@@ -354,7 +354,6 @@ jobs:
             -l "GPL-3.0-or-later" \
             -H "https://github.com/Heroic-Games-Launcher/HeroicGamesLauncher" \
             -t "games" \
-            -D "libnotify libXScrnSaver libXtst xdg-utils at-spi2-core util-linux-libs libsecret" \
             --shlib-requires "$SHLIB_REQUIRES" \
             ../stage/heroic
 
