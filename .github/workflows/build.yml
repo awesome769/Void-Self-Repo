@@ -37,19 +37,17 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Check OpenTubeX release
+      - name: Check package releases
         id: check
         shell: sh
         run: |
           set -eu
 
-          API="https://api.github.com/repos/OpenTubeX/OpenTubeX/releases?per_page=100"
+          # OpenTubeX
+          OPEN_JSON="$(curl -fsSL \
+            https://api.github.com/repos/OpenTubeX/OpenTubeX/releases?per_page=100)"
 
-          RELEASE_JSON="$(curl -fsSL \
-            -H "Accept: application/vnd.github+json" \
-            "$API")"
-
-          TAG="$(printf '%s' "$RELEASE_JSON" | jq -r '
+          OPEN_TAG="$(printf '%s' "$OPEN_JSON" | jq -r '
             [
               .[]
               | select(.tag_name | test("^v[0-9]+\\.[0-9]+\\.[0-9]+(-beta)?$"))
@@ -62,106 +60,164 @@ jobs:
             | .[0].tag_name // empty
           ')"
 
-          if [ -z "$TAG" ]; then
+          if [ -z "$OPEN_TAG" ]; then
             echo "No supported OpenTubeX release found."
             exit 1
           fi
 
-          PKG_VERSION="$(printf '%s' "$TAG" | sed 's/^v//; s/-beta$//')"
+          OPEN_VERSION="$(printf '%s' "$OPEN_TAG" | sed 's/^v//; s/-beta$//')"
 
-          case "$TAG" in
-            *-beta) PKG_REVISION=1 ;;
-            *) PKG_REVISION=2 ;;
+          case "$OPEN_TAG" in
+            *-beta) OPEN_REVISION=1 ;;
+            *) OPEN_REVISION=2 ;;
           esac
 
-          ASSET_NAME="opentubex-$(printf '%s' "$TAG" | sed 's/^v//')-linux-x64-portable.zip"
+          OPEN_ASSET_NAME="opentubex-$(printf '%s' "$OPEN_TAG" | sed 's/^v//')-linux-x64-portable.zip"
 
-          ASSET="$(printf '%s' "$RELEASE_JSON" | jq -cer \
-            --arg tag "$TAG" \
-            --arg name "$ASSET_NAME" '
+          OPEN_ASSET="$(printf '%s' "$OPEN_JSON" | jq -cer \
+            --arg tag "$OPEN_TAG" \
+            --arg name "$OPEN_ASSET_NAME" '
               .[]
               | select(.tag_name == $tag)
               | .assets[]
               | select(.name == $name)
             ')"
 
-          ASSET_URL="$(printf '%s' "$ASSET" | jq -er '.browser_download_url')"
-          DIGEST="$(printf '%s' "$ASSET" | jq -er '.digest // empty')"
+          OPEN_URL="$(printf '%s' "$OPEN_ASSET" | jq -er '.browser_download_url')"
+          OPEN_DIGEST="$(printf '%s' "$OPEN_ASSET" | jq -er '.digest // empty')"
 
-          case "$DIGEST" in
-            sha256:*) EXPECTED_SHA256="${DIGEST#sha256:}" ;;
-            *)
-              echo "Missing SHA256 digest."
-              exit 1
-              ;;
+          case "$OPEN_DIGEST" in
+            sha256:*) OPEN_SHA="${OPEN_DIGEST#sha256:}" ;;
+            *) echo "Missing OpenTubeX SHA256."; exit 1 ;;
           esac
 
-          CURRENT_TAG="$(curl -fsSL \
-            https://awesome769.github.io/Void-Self-Repo/opentubex-version \
-            || true)"
+          # Vesktop - latest stable release
+          VES_JSON="$(curl -fsSL \
+            https://api.github.com/repos/Vencord/Vesktop/releases/latest)"
 
-          CURRENT_TAG="$(printf '%s' "$CURRENT_TAG" | tr -d '[:space:]')"
+          VES_TAG="$(printf '%s' "$VES_JSON" | jq -er '.tag_name')"
 
-          echo "Latest release: $TAG"
-          echo "Published release: ${CURRENT_TAG:-unknown}"
+          if ! printf '%s' "$VES_TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "Unsupported Vesktop release: $VES_TAG"
+            exit 1
+          fi
 
-          if [ "$CURRENT_TAG" = "$TAG" ]; then
-            echo "Already up to date."
+          VES_VERSION="${VES_TAG#v}"
+          VES_ASSET_NAME="vesktop-${VES_VERSION}.tar.gz"
+
+          VES_ASSET="$(printf '%s' "$VES_JSON" | jq -cer \
+            --arg name "$VES_ASSET_NAME" '
+              .assets[]
+              | select(.name == $name)
+            ')"
+
+          VES_URL="$(printf '%s' "$VES_ASSET" | jq -er '.browser_download_url')"
+          VES_DIGEST="$(printf '%s' "$VES_ASSET" | jq -er '.digest // empty')"
+
+          case "$VES_DIGEST" in
+            sha256:*) VES_SHA="${VES_DIGEST#sha256:}" ;;
+            *) echo "Missing Vesktop SHA256."; exit 1 ;;
+          esac
+
+          # Compare published versions
+          OLD_OPEN="$(curl -fsSL \
+            https://awesome769.github.io/Void-Self-Repo/opentubex-version || true)"
+          OLD_VES="$(curl -fsSL \
+            https://awesome769.github.io/Void-Self-Repo/vesktop-version || true)"
+
+          OLD_OPEN="$(printf '%s' "$OLD_OPEN" | tr -d '[:space:]')"
+          OLD_VES="$(printf '%s' "$OLD_VES" | tr -d '[:space:]')"
+
+          echo "OpenTubeX: $OPEN_TAG (published: ${OLD_OPEN:-unknown})"
+          echo "Vesktop: $VES_TAG (published: ${OLD_VES:-unknown})"
+
+          if [ "$OLD_OPEN" = "$OPEN_TAG" ] && [ "$OLD_VES" = "$VES_TAG" ]; then
+            echo "Both packages are up to date."
             echo "update=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
-          echo "A new release will be packaged."
-
+          echo "At least one package needs updating."
           echo "update=true" >> "$GITHUB_OUTPUT"
 
           {
-            echo "PKG_VERSION=$PKG_VERSION"
-            echo "PKG_REVISION=$PKG_REVISION"
-            echo "TAG=$TAG"
-            echo "ASSET_NAME=$ASSET_NAME"
-            echo "ASSET_URL=$ASSET_URL"
-            echo "EXPECTED_SHA256=$EXPECTED_SHA256"
+            echo "OPEN_TAG=$OPEN_TAG"
+            echo "OPEN_VERSION=$OPEN_VERSION"
+            echo "OPEN_REVISION=$OPEN_REVISION"
+            echo "OPEN_ASSET_NAME=$OPEN_ASSET_NAME"
+            echo "OPEN_URL=$OPEN_URL"
+            echo "OPEN_SHA=$OPEN_SHA"
+            echo "VES_TAG=$VES_TAG"
+            echo "VES_VERSION=$VES_VERSION"
+            echo "VES_ASSET_NAME=$VES_ASSET_NAME"
+            echo "VES_URL=$VES_URL"
+            echo "VES_SHA=$VES_SHA"
           } >> "$GITHUB_ENV"
 
-      - name: Download OpenTubeX
+      - name: Download packages
         if: steps.check.outputs.update == 'true'
         shell: sh
         run: |
           set -eu
 
-          curl -fL "$ASSET_URL" -o "$ASSET_NAME"
+          curl -fL "$OPEN_URL" -o "$OPEN_ASSET_NAME"
+          echo "$OPEN_SHA  $OPEN_ASSET_NAME" | sha256sum -c -
 
-          echo "$EXPECTED_SHA256  $ASSET_NAME" | sha256sum -c -
+          curl -fL "$VES_URL" -o "$VES_ASSET_NAME"
+          echo "$VES_SHA  $VES_ASSET_NAME" | sha256sum -c -
 
-      - name: Assemble package
+      - name: Assemble packages
         if: steps.check.outputs.update == 'true'
         shell: sh
         run: |
           set -eu
 
-          mkdir -p stage/usr/lib/opentubex
-          mkdir -p stage/usr/bin
-          mkdir -p stage/usr/share/applications
-          mkdir -p stage/usr/share/licenses/opentubex
+          # OpenTubeX
+          mkdir -p stage/opentubex/usr/lib/opentubex
+          mkdir -p stage/opentubex/usr/bin
+          mkdir -p stage/opentubex/usr/share/applications
+          mkdir -p stage/opentubex/usr/share/licenses/opentubex
 
-          unzip -q "$ASSET_NAME" -d stage/usr/lib/opentubex
+          unzip -q "$OPEN_ASSET_NAME" \
+            -d stage/opentubex/usr/lib/opentubex
 
-          install -m755 /dev/stdin stage/usr/bin/opentubex <<'EOF'
+          install -m755 /dev/stdin stage/opentubex/usr/bin/opentubex <<'EOF'
           #!/bin/sh
           exec /usr/lib/opentubex/opentubex "$@"
           EOF
 
           install -m644 packages/opentubex/files/opentubex.desktop \
-            stage/usr/share/applications/opentubex.desktop
+            stage/opentubex/usr/share/applications/opentubex.desktop
 
-          cp -a stage/usr/lib/opentubex/LICENSE.electron.txt \
-            stage/usr/share/licenses/opentubex/
+          cp -a stage/opentubex/usr/lib/opentubex/LICENSE.electron.txt \
+            stage/opentubex/usr/share/licenses/opentubex/
 
-          cp -a stage/usr/lib/opentubex/LICENSES.chromium.html \
-            stage/usr/share/licenses/opentubex/
+          cp -a stage/opentubex/usr/lib/opentubex/LICENSES.chromium.html \
+            stage/opentubex/usr/share/licenses/opentubex/
 
-      - name: Create XBPS package
+          # Vesktop
+          mkdir -p stage/vesktop/opt/vesktop
+          mkdir -p stage/vesktop/usr/bin
+          mkdir -p stage/vesktop/usr/share/applications
+          mkdir -p stage/vesktop/usr/share/licenses/vesktop
+
+          tar -xzf "$VES_ASSET_NAME" \
+            --strip-components=1 \
+            -C stage/vesktop/opt/vesktop
+
+          ln -s /opt/vesktop/vesktop \
+            stage/vesktop/usr/bin/vesktop
+
+          install -m644 packages/vesktop/files/vesktop.desktop \
+            stage/vesktop/usr/share/applications/vesktop.desktop
+
+          cp -a stage/vesktop/opt/vesktop/LICENSE.electron.txt \
+            stage/vesktop/usr/share/licenses/vesktop/
+
+          cp -a stage/vesktop/opt/vesktop/LICENSES.chromium.html \
+            stage/vesktop/usr/share/licenses/vesktop/
+
+      - name: Create XBPS packages
         if: steps.check.outputs.update == 'true'
         shell: sh
         run: |
@@ -174,16 +230,29 @@ jobs:
 
           xbps-create \
             -A x86_64 \
-            -n "opentubex-${PKG_VERSION}_${PKG_REVISION}" \
+            -n "opentubex-${OPEN_VERSION}_${OPEN_REVISION}" \
             -s "Customizable, privacy-focused YouTube client" \
             -m "John Doe <johndoe@example.invalid>" \
             -l "AGPL-3.0-or-later" \
             -H "https://opentubex.org" \
             -t "network audio-video" \
             --shlib-requires "$SHLIB_REQUIRES" \
-            ../stage
+            ../stage/opentubex
 
-          printf '%s\n' "$TAG" > opentubex-version
+          xbps-create \
+            -A x86_64 \
+            -n "vesktop-${VES_VERSION}_1" \
+            -s "Custom Discord desktop client" \
+            -m "John Doe <johndoe@example.invalid>" \
+            -l "GPL-3.0-or-later" \
+            -H "https://github.com/Vencord/Vesktop" \
+            -t "network" \
+            -D "libnotify libXScrnSaver libXtst xdg-utils at-spi2-core util-linux-libs libsecret" \
+            --shlib-requires "$SHLIB_REQUIRES" \
+            ../stage/vesktop
+
+          printf '%s\n' "$OPEN_TAG" > opentubex-version
+          printf '%s\n' "$VES_TAG" > vesktop-version
 
           xbps-rindex -a ./*.xbps
 
@@ -216,7 +285,7 @@ jobs:
         if: steps.check.outputs.update == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: opentubex-void-repository
+          name: void-xbps-repository
           path: repo/
           if-no-files-found: error
           retention-days: 30
