@@ -3,6 +3,12 @@ name: Build Void Packages
 
 on:
   workflow_dispatch:
+    inputs:
+      force_rebuild:
+        description: "Force rebuild and deploy all packages"
+        required: true
+        type: boolean
+        default: false
   schedule:
     - cron: "17 6 * * *"
   push:
@@ -161,24 +167,18 @@ jobs:
           OLD_VES="$(printf '%s' "$OLD_VES" | tr -d '[:space:]')"
           OLD_HEROIC="$(printf '%s' "$OLD_HEROIC" | tr -d '[:space:]')"
 
-          # Check that the actual Heroic package exists.
-          HEROIC_PACKAGE_URL="https://awesome769.github.io/Void-Self-Repo/heroic-${HEROIC_VERSION}_1.x86_64.xbps"
-
-          if curl -fsSI "$HEROIC_PACKAGE_URL" >/dev/null 2>&1; then
-            HEROIC_PACKAGE_EXISTS=true
-          else
-            HEROIC_PACKAGE_EXISTS=false
-          fi
+          # Manual one-time rebuild control.
+          FORCE_REBUILD="${{ github.event_name == 'workflow_dispatch' && inputs.force_rebuild || false }}"
 
           echo "OpenTubeX: $OPEN_TAG (published: ${OLD_OPEN:-unknown})"
           echo "Vesktop: $VES_TAG (published: ${OLD_VES:-unknown})"
           echo "Heroic: $HEROIC_TAG (published: ${OLD_HEROIC:-unknown})"
-          echo "Heroic package exists: $HEROIC_PACKAGE_EXISTS"
+          echo "Force rebuild: $FORCE_REBUILD"
 
           if [ "$OLD_OPEN" = "$OPEN_TAG" ] &&
              [ "$OLD_VES" = "$VES_TAG" ] &&
              [ "$OLD_HEROIC" = "$HEROIC_TAG" ] &&
-             [ "$HEROIC_PACKAGE_EXISTS" = true ]; then
+             [ "$FORCE_REBUILD" != true ]; then
             echo "All packages are up to date."
             echo "update=false" >> "$GITHUB_OUTPUT"
             exit 0
