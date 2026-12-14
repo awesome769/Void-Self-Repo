@@ -119,20 +119,56 @@ jobs:
             *) echo "Missing Vesktop SHA256."; exit 1 ;;
           esac
 
+          # Heroic Games Launcher - latest stable release
+          HEROIC_JSON="$(curl -fsSL \
+            https://api.github.com/repos/Heroic-Games-Launcher/HeroicGamesLauncher/releases/latest)"
+
+          HEROIC_TAG="$(printf '%s' "$HEROIC_JSON" | jq -er '.tag_name')"
+
+          if ! printf '%s' "$HEROIC_TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "Unsupported Heroic release: $HEROIC_TAG"
+            exit 1
+          fi
+
+          HEROIC_VERSION="${HEROIC_TAG#v}"
+          HEROIC_ASSET_NAME="Heroic-${HEROIC_VERSION}-linux-x64.tar.xz"
+
+          HEROIC_ASSET="$(printf '%s' "$HEROIC_JSON" | jq -cer \
+            --arg name "$HEROIC_ASSET_NAME" '
+              .assets[]
+              | select(.name == $name)
+            ')"
+
+          HEROIC_URL="$(printf '%s' "$HEROIC_ASSET" | jq -er '.browser_download_url')"
+          HEROIC_DIGEST="$(printf '%s' "$HEROIC_ASSET" | jq -er '.digest // empty')"
+
+          case "$HEROIC_DIGEST" in
+            sha256:*) HEROIC_SHA="${HEROIC_DIGEST#sha256:}" ;;
+            *) echo "Missing Heroic SHA256."; exit 1 ;;
+          esac
+
           # Compare published versions
           OLD_OPEN="$(curl -fsSL \
             https://awesome769.github.io/Void-Self-Repo/opentubex-version || true)"
+
           OLD_VES="$(curl -fsSL \
             https://awesome769.github.io/Void-Self-Repo/vesktop-version || true)"
 
+          OLD_HEROIC="$(curl -fsSL \
+            https://awesome769.github.io/Void-Self-Repo/heroic-version || true)"
+
           OLD_OPEN="$(printf '%s' "$OLD_OPEN" | tr -d '[:space:]')"
           OLD_VES="$(printf '%s' "$OLD_VES" | tr -d '[:space:]')"
+          OLD_HEROIC="$(printf '%s' "$OLD_HEROIC" | tr -d '[:space:]')"
 
           echo "OpenTubeX: $OPEN_TAG (published: ${OLD_OPEN:-unknown})"
           echo "Vesktop: $VES_TAG (published: ${OLD_VES:-unknown})"
+          echo "Heroic: $HEROIC_TAG (published: ${OLD_HEROIC:-unknown})"
 
-          if [ "$OLD_OPEN" = "$OPEN_TAG" ] && [ "$OLD_VES" = "$VES_TAG" ]; then
-            echo "Both packages are up to date."
+          if [ "$OLD_OPEN" = "$OPEN_TAG" ] && \
+             [ "$OLD_VES" = "$VES_TAG" ] && \
+             [ "$OLD_HEROIC" = "$HEROIC_TAG" ]; then
+            echo "All packages are up to date."
             echo "update=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -147,11 +183,18 @@ jobs:
             echo "OPEN_ASSET_NAME=$OPEN_ASSET_NAME"
             echo "OPEN_URL=$OPEN_URL"
             echo "OPEN_SHA=$OPEN_SHA"
+
             echo "VES_TAG=$VES_TAG"
             echo "VES_VERSION=$VES_VERSION"
             echo "VES_ASSET_NAME=$VES_ASSET_NAME"
             echo "VES_URL=$VES_URL"
             echo "VES_SHA=$VES_SHA"
+
+            echo "HEROIC_TAG=$HEROIC_TAG"
+            echo "HEROIC_VERSION=$HEROIC_VERSION"
+            echo "HEROIC_ASSET_NAME=$HEROIC_ASSET_NAME"
+            echo "HEROIC_URL=$HEROIC_URL"
+            echo "HEROIC_SHA=$HEROIC_SHA"
           } >> "$GITHUB_ENV"
 
       - name: Download packages
@@ -165,6 +208,9 @@ jobs:
 
           curl -fL "$VES_URL" -o "$VES_ASSET_NAME"
           echo "$VES_SHA  $VES_ASSET_NAME" | sha256sum -c -
+
+          curl -fL "$HEROIC_URL" -o "$HEROIC_ASSET_NAME"
+          echo "$HEROIC_SHA  $HEROIC_ASSET_NAME" | sha256sum -c -
 
       - name: Assemble packages
         if: steps.check.outputs.update == 'true'
@@ -217,6 +263,33 @@ jobs:
           cp -a stage/vesktop/opt/vesktop/LICENSES.chromium.html \
             stage/vesktop/usr/share/licenses/vesktop/
 
+          # Heroic Games Launcher
+          mkdir -p stage/heroic/opt/Heroic
+          mkdir -p stage/heroic/usr/bin
+          mkdir -p stage/heroic/usr/share/applications
+          mkdir -p stage/heroic/usr/share/icons/hicolor/1024x1024/apps
+          mkdir -p stage/heroic/usr/share/licenses/heroic
+
+          tar -xf "$HEROIC_ASSET_NAME" \
+            --strip-components=1 \
+            -C stage/heroic/opt/Heroic
+
+          ln -s /opt/Heroic/heroic \
+            stage/heroic/usr/bin/heroic
+
+          install -m644 packages/heroic/files/heroic.desktop \
+            stage/heroic/usr/share/applications/heroic.desktop
+
+          install -m644 \
+            stage/heroic/opt/Heroic/resources/app.asar.unpacked/build/icon.png \
+            stage/heroic/usr/share/icons/hicolor/1024x1024/apps/heroic.png
+
+          cp -a stage/heroic/opt/Heroic/LICENSE.electron.txt \
+            stage/heroic/usr/share/licenses/heroic/
+
+          cp -a stage/heroic/opt/Heroic/LICENSES.chromium.html \
+            stage/heroic/usr/share/licenses/heroic/
+
       - name: Create XBPS packages
         if: steps.check.outputs.update == 'true'
         shell: sh
@@ -228,6 +301,7 @@ jobs:
 
           SHLIB_REQUIRES="libdl.so.2 libpthread.so.0 libglib-2.0.so.0 libgobject-2.0.so.0 libgio-2.0.so.0 libnspr4.so libnss3.so libnssutil3.so libsmime3.so libatk-1.0.so.0 libatk-bridge-2.0.so.0 libcups.so.2 libdbus-1.so.3 libcairo.so.2 libgtk-3.so.0 libpango-1.0.so.0 libX11.so.6 libXcomposite.so.1 libXdamage.so.1 libXext.so.6 libXfixes.so.3 libXrandr.so.2 libgbm.so.1 libexpat.so.1 libxcb.so.1 libxkbcommon.so.0 libudev.so.1 libasound.so.2 libatspi.so.0 libm.so.6 libgcc_s.so.1 libc.so.6 ld-linux-x86-64.so.2"
 
+          # OpenTubeX
           xbps-create \
             -A x86_64 \
             -n "opentubex-${OPEN_VERSION}_${OPEN_REVISION}" \
@@ -239,6 +313,7 @@ jobs:
             --shlib-requires "$SHLIB_REQUIRES" \
             ../stage/opentubex
 
+          # Vesktop
           xbps-create \
             -A x86_64 \
             -n "vesktop-${VES_VERSION}_1" \
@@ -251,8 +326,23 @@ jobs:
             --shlib-requires "$SHLIB_REQUIRES" \
             ../stage/vesktop
 
+          # Heroic Games Launcher
+          xbps-create \
+            -A x86_64 \
+            -n "heroic-${HEROIC_VERSION}_1" \
+            -s "Open-source game launcher for GOG, Epic Games and Amazon Games" \
+            -m "John Doe <johndoe@example.invalid>" \
+            -l "GPL-3.0-or-later" \
+            -H "https://github.com/Heroic-Games-Launcher/HeroicGamesLauncher" \
+            -t "games" \
+            -D "curl gtk+3 nss libnotify libXScrnSaver libXtst xdg-utils at-spi2-core util-linux-libs libsecret" \
+            --shlib-requires "$SHLIB_REQUIRES" \
+            ../stage/heroic
+
+          # Version markers
           printf '%s\n' "$OPEN_TAG" > opentubex-version
           printf '%s\n' "$VES_TAG" > vesktop-version
+          printf '%s\n' "$HEROIC_TAG" > heroic-version
 
           xbps-rindex -a ./*.xbps
 
