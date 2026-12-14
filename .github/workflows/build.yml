@@ -91,7 +91,7 @@ jobs:
             *) echo "Missing OpenTubeX SHA256."; exit 1 ;;
           esac
 
-          # Vesktop - latest stable release
+          # Vesktop
           VES_JSON="$(curl -fsSL \
             https://api.github.com/repos/Vencord/Vesktop/releases/latest)"
 
@@ -119,7 +119,7 @@ jobs:
             *) echo "Missing Vesktop SHA256."; exit 1 ;;
           esac
 
-          # Heroic Games Launcher - latest stable release
+          # Heroic
           HEROIC_JSON="$(curl -fsSL \
             https://api.github.com/repos/Heroic-Games-Launcher/HeroicGamesLauncher/releases/latest)"
 
@@ -161,19 +161,30 @@ jobs:
           OLD_VES="$(printf '%s' "$OLD_VES" | tr -d '[:space:]')"
           OLD_HEROIC="$(printf '%s' "$OLD_HEROIC" | tr -d '[:space:]')"
 
+          # Check that the actual Heroic package exists.
+          HEROIC_PACKAGE_URL="https://awesome769.github.io/Void-Self-Repo/heroic-${HEROIC_VERSION}_1.x86_64.xbps"
+
+          if curl -fsSI "$HEROIC_PACKAGE_URL" >/dev/null 2>&1; then
+            HEROIC_PACKAGE_EXISTS=true
+          else
+            HEROIC_PACKAGE_EXISTS=false
+          fi
+
           echo "OpenTubeX: $OPEN_TAG (published: ${OLD_OPEN:-unknown})"
           echo "Vesktop: $VES_TAG (published: ${OLD_VES:-unknown})"
           echo "Heroic: $HEROIC_TAG (published: ${OLD_HEROIC:-unknown})"
+          echo "Heroic package exists: $HEROIC_PACKAGE_EXISTS"
 
-          if [ "$OLD_OPEN" = "$OPEN_TAG" ] && \
-             [ "$OLD_VES" = "$VES_TAG" ] && \
-             [ "$OLD_HEROIC" = "$HEROIC_TAG" ]; then
+          if [ "$OLD_OPEN" = "$OPEN_TAG" ] &&
+             [ "$OLD_VES" = "$VES_TAG" ] &&
+             [ "$OLD_HEROIC" = "$HEROIC_TAG" ] &&
+             [ "$HEROIC_PACKAGE_EXISTS" = true ]; then
             echo "All packages are up to date."
             echo "update=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
-          echo "At least one package needs updating."
+          echo "At least one package needs building."
           echo "update=true" >> "$GITHUB_OUTPUT"
 
           {
@@ -263,7 +274,7 @@ jobs:
           cp -a stage/vesktop/opt/vesktop/LICENSES.chromium.html \
             stage/vesktop/usr/share/licenses/vesktop/
 
-          # Heroic Games Launcher
+          # Heroic
           mkdir -p stage/heroic/opt/Heroic
           mkdir -p stage/heroic/usr/bin
           mkdir -p stage/heroic/usr/share/applications
@@ -326,7 +337,7 @@ jobs:
             --shlib-requires "$SHLIB_REQUIRES" \
             ../stage/vesktop
 
-          # Heroic Games Launcher
+          # Heroic
           xbps-create \
             -A x86_64 \
             -n "heroic-${HEROIC_VERSION}_1" \
@@ -344,6 +355,7 @@ jobs:
           printf '%s\n' "$VES_TAG" > vesktop-version
           printf '%s\n' "$HEROIC_TAG" > heroic-version
 
+          # Repository index
           xbps-rindex -a ./*.xbps
 
       - name: Sign XBPS repository
